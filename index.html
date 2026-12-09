@@ -2,7 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1b2f4b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="QH Admin">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
 <meta name="robots" content="noindex,nofollow">
 <title>Qian Hu · Reservations (Admin)</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
@@ -11,12 +18,12 @@
 @media (prefers-color-scheme:dark){:root{--bg:#0e151b;--surface:#16212a;--ink:#e8eef3;--muted:#93a2af;--line:#26343f;--navy:#3b5b86;--accent:#6d8ff0}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif}
-header{background:var(--navy);color:#fff;padding:12px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;position:sticky;top:0;z-index:5}
+header{background:var(--navy);color:#fff;padding:calc(12px + env(safe-area-inset-top,0px)) 16px 12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;position:sticky;top:0;z-index:5}
 header h1{font-size:17px;margin:0;flex:1;min-width:150px}header span{font-size:12px;opacity:.8}
 button{font:600 13px Inter,sans-serif;padding:7px 12px;border-radius:8px;border:1.5px solid var(--line);background:var(--surface);color:var(--ink);cursor:pointer}
 header button{background:transparent;color:#fff;border-color:rgba(255,255,255,.5)}
-.wrap{max-width:900px;margin:auto;padding:14px 14px 60px}
-.login{max-width:360px;margin:12vh auto;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:22px;display:grid;gap:10px}
+.wrap{max-width:900px;margin:auto;padding:14px 14px calc(60px + env(safe-area-inset-bottom,0px))}
+.login{max-width:360px;margin:calc(12vh + env(safe-area-inset-top,0px)) auto 0;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:22px;display:grid;gap:10px}
 .login h2{margin:0}input,select{width:100%;padding:10px;border:1.5px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:15px Inter,sans-serif}
 .bar{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}.bar input{grid-column:1/-1}
 .sum{color:var(--muted);font-size:13px;margin:6px 0 12px}
@@ -50,7 +57,7 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
 .note[hidden]{display:none}
 .bdg{background:#dc2626;color:#fff;border-radius:999px;font-size:11px;padding:0 6px;margin-left:4px}
 .bdg[hidden]{display:none}
-#toasts{position:fixed;top:64px;right:12px;z-index:50;display:grid;gap:8px;width:min(340px,92vw)}
+#toasts{position:fixed;top:calc(64px + env(safe-area-inset-top,0px));right:12px;z-index:50;display:grid;gap:8px;width:min(340px,92vw)}
 .toast{background:var(--surface);color:var(--ink);border:1.5px solid #15803d;border-left-width:6px;border-radius:10px;padding:10px 12px;box-shadow:0 6px 20px rgba(0,0,0,.25);font-size:13px;overflow-wrap:anywhere}
 .toast .ta{display:flex;gap:6px;margin-top:6px}
 #nt{width:min(560px,96vw)}
@@ -68,6 +75,7 @@ dialog::backdrop{background:rgba(0,0,0,.55)}
 <body>
 <div id="loginView" class="login" hidden>
   <h2>Admin login</h2>
+  <div id="iosHint" hidden style="font-size:13px;color:var(--muted);background:var(--bg);border:1px dashed var(--line);border-radius:8px;padding:8px">iPhone: to install this app, open this page in <b>Safari</b>, tap the Share button, then <b>Add to Home Screen</b>.</div>
   <input id="em" type="email" placeholder="Email" autocomplete="username">
   <input id="pw" type="password" placeholder="Password" autocomplete="current-password">
   <div class="err" id="lerr"></div>
@@ -373,18 +381,39 @@ function drawNotif(prev){
     const canc=o.items.filter(r=>r.status==="cancelled").length;
     c.textContent=`${o.items.length} fish: `+o.items.map(r=>r.fish_code||r.code_key).join(", ")+(canc?` (${canc} cancelled)`:"");
     d.append(h,m,c,btn("Show in list","",()=>{$("#nt").close();showOrder(o)}));list.appendChild(d)})}
-function syncNotifUI(){
-  $("#nsound").checked=SOUND;const b=$("#ndesk");
-  if(!("Notification" in window)){b.textContent="Desktop alerts: not supported";b.disabled=true;return}
-  const p=Notification.permission;b.disabled=p!=="default";
-  b.textContent=p==="granted"?"Desktop alerts: on":p==="denied"?"Desktop alerts: blocked in browser":"Enable desktop alerts"}
+const VAPID_PUBLIC_KEY="BABxhK_mpZMgn1U__LoOLzUSdQL1-y7eg7JN9XUpHgCve3c6Wrg0ydjFTmkGouehBIA4MzAW4SJ71qXkDmCgKbY";
+const urlB64=s=>{const p="=".repeat((4-s.length%4)%4),r=atob((s+p).replace(/-/g,"+").replace(/_/g,"/"));return Uint8Array.from([...r].map(c=>c.charCodeAt(0)))};
+async function pushState(){
+  if(!("serviceWorker" in navigator)||!("PushManager" in window)||!("Notification" in window))return "unsupported";
+  if(Notification.permission==="denied")return "denied";
+  try{const reg=await navigator.serviceWorker.ready,s=await reg.pushManager.getSubscription();if(s&&Notification.permission==="granted")return "on"}catch(e){}
+  return "off"}
+async function syncNotifUI(){
+  $("#nsound").checked=SOUND;const b=$("#ndesk"),st=await pushState();b.disabled=(st==="denied"||st==="unsupported");
+  b.textContent=st==="on"?"Push notifications: ON (tap to turn off)":st==="denied"?"Push is blocked in iPhone Settings":st==="unsupported"?"Push: add this app to Home Screen first":"Enable push notifications"}
 function openNotif(){
   const prev=SEEN;drawNotif(prev);syncNotifUI();$("#nt").showModal();
   const os=orders();if(os.length){SEEN=os[0].at;saveSeen()}updateBadge()}
 $("#bell").onclick=openNotif;$("#nclose").onclick=()=>$("#nt").close();
 $("#nsound").onchange=e=>{SOUND=e.target.checked;try{localStorage.setItem("adm_sound",SOUND?"1":"0")}catch(_){}if(SOUND)beep()};
-$("#ndesk").onclick=async()=>{try{await Notification.requestPermission()}catch(e){}syncNotifUI()};
+$("#ndesk").onclick=async()=>{
+  const st=await pushState();
+  try{
+    const reg=await navigator.serviceWorker.ready;
+    if(st==="on"){const s=await reg.pushManager.getSubscription();if(s){await sb.from("push_subscriptions").delete().eq("endpoint",s.endpoint);await s.unsubscribe()}}
+    else if(st==="off"){
+      const perm=await Notification.requestPermission();if(perm!=="granted"){syncNotifUI();return}
+      const s=(await reg.pushManager.getSubscription())||(await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:urlB64(VAPID_PUBLIC_KEY)}));
+      const j=s.toJSON(),{data:{session}}=await sb.auth.getSession();
+      const {error}=await sb.from("push_subscriptions").upsert({endpoint:j.endpoint,p256dh:j.keys.p256dh,auth:j.keys.auth,user_id:session?session.user.id:null,user_agent:navigator.userAgent.slice(0,200)},{onConflict:"endpoint"});
+      if(error)alert("Could not save this device: "+error.message)}
+  }catch(e){alert("Push error: "+(e.message||e))}
+  syncNotifUI()};
 ["q","fc","fs"].forEach(id=>$("#"+id).addEventListener(id==="q"?"input":"change",render));
+/* ===== PWA (install on iPhone / Android) ===== */
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
+(()=>{const ios=/iphone|ipad|ipod/i.test(navigator.userAgent),st=window.navigator.standalone||(window.matchMedia&&matchMedia("(display-mode: standalone)").matches);
+  if(ios&&!st)$("#iosHint").hidden=false})();
 enter();
 </script>
 </body>
