@@ -197,7 +197,9 @@ function render(){
     list.appendChild(g)})}
 
 /* ===== Export Excel ===== */
-const XCOLS=["Catalog Link","Customer Name","Fish Category","Org Code","Fish Code","Status","Reserved At","Admin Note"];
+let PRICECOL="Price",CURRENCY="",PRICEDATA=[],PM={};
+/* ลำดับคอลัมน์ในรายงาน: Org Code / Fish Code / Fish Category / Price / Customer Name / Status / Catalog Link / Reserved At / Admin Note */
+const xcols=()=>["Org Code","Fish Code","Fish Category",PRICECOL,"Customer Name","Status","Catalog Link","Reserved At","Admin Note"];
 const norm=t=>String(t||"").toLowerCase().replace(/[\s_-]+/g,"");
 let CODEMAP=new Map();
 async function fetchCodes(){
@@ -216,10 +218,33 @@ function sheetName(n,used){
   let b=String(n||"Sheet").replace(/[\\\/?*\[\]:]/g,"_").slice(0,31)||"Sheet",name=b,i=2;
   while(used.has(name.toLowerCase())){const suf="_"+i++;name=b.slice(0,31-suf.length)+suf}
   used.add(name.toLowerCase());return name}
-function toRow(r){return {"Catalog Link":r.catalog_key||"","Customer Name":r.reserved_by||"","Fish Category":r.folder||"","Org Code":CODEMAP.get(norm(r.folder))||"","Fish Code":r.fish_code||r.code_key||"","Status":r.status||"","Reserved At":fmtDT(r.created_at),"Admin Note":r.admin_note||""}}
+async function fetchPrices(){
+  const out=[];
+  for(let from=0;;from+=1000){
+    const {data,error}=await sb.from("price_rows").select("catalog_key,kind,key,price").range(from,from+999);
+    if(error)throw error;out.push(...(data||[]));if(!data||data.length<1000)break}
+  let cur="";try{const {data}=await sb.from("price_settings").select("value").eq("key","currency").maybeSingle();if(data)cur=data.value||""}catch(e){}
+  return {out,cur}}
+/* ราคาของลิงก์นั้นก่อน ถ้าไม่มีค่อยใช้ชุดร่วม '*' ; รหัสปลาเฉพาะตัวก่อน ถ้าไม่มีใช้ราคาทั้งโฟลเดอร์ (กติกาเดียวกับหน้าเว็บตัวแทน) */
+function priceMap(cat){
+  if(PM[cat])return PM[cat];
+  const PF=new Map(),PD=new Map();
+  PRICEDATA.filter(r=>r.catalog_key===cat||r.catalog_key==="*").sort((a,b)=>(a.catalog_key==="*")-(b.catalog_key==="*")).forEach(r=>{
+    const isF=r.kind==="fish";let k;
+    if(isF){const i=r.key.lastIndexOf("/");k=i<0?norm(r.key):norm(r.key.slice(0,i))+"/"+norm(r.key.slice(i+1))}else k=norm(r.key);
+    const m=isF?PF:PD;if(!m.has(k))m.set(k,r.price)});
+  return PM[cat]={PF,PD}}
+function priceOf(r){
+  const {PF,PD}=priceMap(r.catalog_key),c=norm(r.fish_code||r.code_key),f=norm(r.folder);
+  const v=PF.get(f+"/"+c)??PF.get(c)??PD.get(f),n=Number(v);return n>0?n:null}
+function toRow(r){
+  const o={};o["Org Code"]=CODEMAP.get(norm(r.folder))||"";o["Fish Code"]=r.fish_code||r.code_key||"";o["Fish Category"]=r.folder||"";
+  o[PRICECOL]=priceOf(r);o["Customer Name"]=r.reserved_by||"";o["Status"]=r.status||"";o["Catalog Link"]=r.catalog_key||"";
+  o["Reserved At"]=fmtDT(r.created_at);o["Admin Note"]=r.admin_note||"";return o}
 function mkSheet(list){
-  const ws=XLSX.utils.json_to_sheet(list.map(toRow),{header:XCOLS});
-  ws["!cols"]=[{wch:28},{wch:24},{wch:44},{wch:14},{wch:14},{wch:12},{wch:20},{wch:32}];
+  const ws=XLSX.utils.json_to_sheet(list.map(toRow),{header:xcols()});
+  ws["!cols"]=[{wch:14},{wch:14},{wch:44},{wch:13},{wch:24},{wch:12},{wch:28},{wch:20},{wch:32}];
+  if(ws["!ref"]){const rg=XLSX.utils.decode_range(ws["!ref"]);for(let R=1;R<=rg.e.r;R++){const c=ws[XLSX.utils.encode_cell({r:R,c:3})];if(c&&c.t==="n")c.z="0.00"}}
   if(ws["!ref"])ws["!autofilter"]={ref:ws["!ref"]};
   return ws}
 async function openExport(){
@@ -242,6 +267,8 @@ async function doExport(){
   try{
     try{CODEMAP=await fetchCodes()}
     catch(e){$("#xerr").textContent=/folder_codes/.test(e.message||"")?"The org code table is not set up yet. Run folder-codes.sql in Supabase first.":"Could not read org codes: "+(e.message||e);go.disabled=false;go.textContent="Download .xlsx";return}
+    try{const p=await fetchPrices();PRICEDATA=p.out;CURRENCY=p.cur;PM={};PRICECOL=CURRENCY?`Price (${CURRENCY})`:"Price"}
+    catch(e){$("#xerr").textContent="Price access is not set up yet. Run admin-prices.sql in Supabase first.";go.disabled=false;go.textContent="Download .xlsx";return}
     let rows=await fetchAll();                       // ดึงสดทั้งหมด (ไม่ติดลิมิต 1000 แถว)
     rows=rows.filter(r=>(!key||r.catalog_key===key)&&(mode==="all"||match(r,q,fs)));
     if(!rows.length){$("#xerr").textContent="No rows to export with this selection.";go.disabled=false;go.textContent="Download .xlsx";return}
@@ -257,6 +284,12 @@ async function doExport(){
       const ml=[...miss].sort((a,b)=>nat(a[0],b[0])).map(([f,o])=>({"Fish Category":f,"Catalog Links":[...o.links].join(", "),"Rows":o.n}));
       const ws=XLSX.utils.json_to_sheet(ml,{header:["Fish Category","Catalog Links","Rows"]});ws["!cols"]=[{wch:50},{wch:40},{wch:8}];
       XLSX.utils.book_append_sheet(wb,ws,sheetName("No_Org_Code",used))}
+    const np=new Map();
+    rows.forEach(r=>{if(priceOf(r)==null){const f=r.folder||"(no folder)",k=r.catalog_key+"\u0000"+f,o=np.get(k)||{c:r.catalog_key,f,n:0};o.n++;np.set(k,o)}});
+    if(np.size){
+      const pl=[...np.values()].sort((a,b)=>nat(a.c,b.c)||nat(a.f,b.f)).map(o=>({"Catalog Link":o.c,"Fish Category":o.f,"Rows":o.n}));
+      const ws2=XLSX.utils.json_to_sheet(pl,{header:["Catalog Link","Fish Category","Rows"]});ws2["!cols"]=[{wch:28},{wch:50},{wch:8}];
+      XLSX.utils.book_append_sheet(wb,ws2,sheetName("No_Price",used))}
     XLSX.writeFile(wb,`Reservations_${key||"All"}_${today()}.xlsx`);
     $("#xd").close()
   }catch(e){$("#xerr").textContent="Error: "+(e.message||e);go.disabled=false;go.textContent="Download .xlsx"}}
